@@ -8,12 +8,13 @@ import type { BillingInfo, BillingPlanState, CreditLot } from '../src/types/inde
  * - Empresarial: 50 créditos por mês. Na renovação, o que sobrar do mês
  *   passa para o mês seguinte até o limite de 25, válido só por mais 1 mês
  *   (o que já veio de sobra não passa de novo).
- * - Contrato extra: R$ 6 cada, válido por 12 meses.
+ * - Contrato extra: R$ 6 cada, válido por 12 meses — exclusivo do Empresarial
+ *   (o Autônomo que precisar de mais compra outro pacote ou muda de plano).
  * - Gasto: sempre do lote que vence primeiro (FIFO por validade).
  */
 
 export const PLAN_RULES = {
-  autonomo: { credits: 10, validityMonths: 12, priceBRL: 79.9 },
+  autonomo: { credits: 10, validityMonths: 12, priceBRL: 97 },
   empresarial: { credits: 50, rolloverMax: 25, rolloverMonths: 1, priceBRL: 247.9 },
   extra: { credits: 1, validityMonths: 12, priceBRL: 6 },
   welcome: { credits: 2, validityDays: 30 },

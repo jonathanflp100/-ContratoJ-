@@ -78,15 +78,20 @@ const COPY = {
       },
       extra: {
         name: 'Contrato extra',
-        audience: 'Acabou o saldo? Compre só o que precisar',
-        bullets: ['1 contrato', 'Válido por 12 meses', 'Soma ao saldo que você já tem'],
+        audience: 'Exclusivo do plano Empresarial',
+        bullets: ['1 contrato', 'Válido por 12 meses', 'Para quando os 50 do mês não bastarem'],
       },
     } as Record<PlanId, { name: string; audience: string; bullets: string[] }>,
+    extraLocked: 'Disponível só para quem assina o Empresarial',
+    upsellTitle: 'Faz mais de 25 contratos por mês?',
+    upsellText:
+      'No Empresarial cada contrato sai a R$ 4,96 — metade do Autônomo (R$ 9,70). E você ainda pode comprar contratos extras a R$ 6.',
+    upsellCta: 'Conhecer o Empresarial',
     rulesTitle: 'Regras dos créditos',
     rules: [
       'Autônomo: os 10 créditos valem por 12 meses a partir da compra.',
       'Empresarial: 50 créditos por mês. Na renovação, o que sobrar passa para o mês seguinte até o limite de 25 créditos, válidos só por mais 1 mês (a sobra não passa de novo).',
-      'Contrato extra: R$ 6,00 cada, válido por 12 meses.',
+      'Contrato extra: R$ 6,00 cada, válido por 12 meses, exclusivo para quem assina o Empresarial.',
       'O sistema sempre usa primeiro os créditos que vencem antes.',
       'Créditos vencidos não são devolvidos nem convertidos em dinheiro.',
       'Cancelando o Empresarial, os créditos do mês já pago continuam valendo até o fim do mês.',
@@ -146,15 +151,20 @@ const COPY = {
       },
       extra: {
         name: 'Contrato extra',
-        audience: '¿Se terminó el saldo? Comprá solo lo que necesites',
-        bullets: ['1 contrato', 'Válido por 12 meses', 'Se suma a tu saldo'],
+        audience: 'Exclusivo del plan Empresarial',
+        bullets: ['1 contrato', 'Válido por 12 meses', 'Para cuando los 50 del mes no alcancen'],
       },
     } as Record<PlanId, { name: string; audience: string; bullets: string[] }>,
+    extraLocked: 'Disponible solo para quienes tienen el Empresarial',
+    upsellTitle: '¿Hacés más de 25 contratos por mes?',
+    upsellText:
+      'En el Empresarial cada contrato sale R$ 4,96 — la mitad del Autónomo (R$ 9,70). Y además podés comprar contratos extra a R$ 6.',
+    upsellCta: 'Conocer el Empresarial',
     rulesTitle: 'Reglas de los créditos',
     rules: [
       'Autónomo: los 10 créditos valen por 12 meses desde la compra.',
       'Empresarial: 50 créditos por mes. En la renovación, lo que sobre pasa al mes siguiente hasta 25 créditos, válidos solo por 1 mes más (lo que sobró no vuelve a pasar).',
-      'Contrato extra: R$ 6,00 cada uno, válido por 12 meses.',
+      'Contrato extra: R$ 6,00 cada uno, válido por 12 meses, exclusivo para quienes tienen el Empresarial.',
       'El sistema siempre usa primero los créditos que vencen antes.',
       'Los créditos vencidos no se devuelven ni se convierten en dinero.',
       'Si cancelás el Empresarial, los créditos del mes ya pagado siguen valiendo hasta fin de mes.',
@@ -262,7 +272,11 @@ export function CreditsScreen({
     }
   };
 
-  const canPay = (pkg: CreditPackage) => Boolean(checkout?.[pkg.id]) || simulatedPayments;
+  const isEmpresarial = Boolean(plan && plan.status !== 'canceled');
+  const canPay = (pkg: CreditPackage) =>
+    (pkg.id !== 'extra' || isEmpresarial) && (Boolean(checkout?.[pkg.id]) || simulatedPayments);
+  const scrollToEmpresarial = () =>
+    document.getElementById('plano-empresarial')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
   return (
     <div className="space-y-8">
@@ -314,6 +328,22 @@ export function CreditsScreen({
         </div>
       )}
 
+      {!isEmpresarial && (
+        <section className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-emerald-900">{c.upsellTitle}</p>
+            <p className="text-sm text-emerald-900/80">{c.upsellText}</p>
+          </div>
+          <button
+            type="button"
+            onClick={scrollToEmpresarial}
+            className="shrink-0 min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold cursor-pointer"
+          >
+            {c.upsellCta}
+          </button>
+        </section>
+      )}
+
       {/* Planos */}
       <section className="space-y-4">
         <h2 className="text-lg font-semibold text-navy-900">{c.plansTitle}</h2>
@@ -325,6 +355,7 @@ export function CreditsScreen({
             return (
               <div
                 key={pkg.id}
+                id={`plano-${pkg.id}`}
                 className={`bg-white rounded-2xl p-6 border flex flex-col justify-between gap-6 ${
                   featured ? 'border-emerald-600 ring-1 ring-emerald-600/20' : 'border-slate-200'
                 }`}
@@ -367,7 +398,11 @@ export function CreditsScreen({
                       : 'bg-navy-900 hover:bg-navy-800 text-white'
                   }`}
                 >
-                  {pkg.isMonthly ? c.subscribe : c.buy}
+                  {pkg.id === 'extra' && !isEmpresarial
+                    ? c.extraLocked
+                    : pkg.isMonthly
+                      ? c.subscribe
+                      : c.buy}
                 </button>
               </div>
             );

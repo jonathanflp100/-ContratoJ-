@@ -505,6 +505,9 @@ export default function App() {
           locale={locale}
           credits={snapshot.credits}
           nextExpiring={snapshot.billing?.nextExpiring ?? null}
+          hasEmpresarial={Boolean(
+            snapshot.billing?.plan && snapshot.billing.plan.status !== 'canceled'
+          )}
           contracts={visibleContracts}
           activeMember={activeMember}
           expiringSoonCount={expiringSoonCount}

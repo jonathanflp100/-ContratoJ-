@@ -243,6 +243,11 @@ export function registerApiRoutes(
           return;
         }
         const now = new Date().toISOString();
+        const plan = stored.meta.plan;
+        if (packageId === 'extra' && !(plan && plan.status !== 'canceled')) {
+          sendError(res, 403, 'Contrato extra é exclusivo do plano Empresarial.');
+          return;
+        }
         const ev: NormalizedBillingEvent = {
           key: `sim:${newId('ord')}`,
           action: 'approved',

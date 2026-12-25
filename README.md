@@ -33,9 +33,9 @@ Sem as variáveis do Supabase, o app roda em **modo desenvolvimento**: os dados 
 
 | Plano | Preço | Créditos | Validade |
 |---|---|---|---|
-| Autônomo | R$ 79,90 | 10 | 12 meses |
+| Autônomo | R$ 97,00 | 10 | 12 meses |
 | Empresarial | R$ 247,90/mês | 50 por mês | sobra até 25 para o mês seguinte, que vale só +1 mês |
-| Contrato extra | R$ 6,00 | 1 | 12 meses |
+| Contrato extra (só Empresarial) | R$ 6,00 | 1 | 12 meses |
 
 - Conta nova ganha 2 créditos de boas-vindas (válidos por 30 dias).
 - Cada contrato finalizado ou enviado para assinatura gasta 1 crédito, uma única vez. O sistema usa primeiro o que vence antes.
