@@ -6,6 +6,16 @@ import type {
   ContractSigner,
   CreditTransaction,
 } from '../src/types/index.ts';
+import {
+  applyBillingEvent,
+  applyPendingBillingEvents,
+  ingestBillingEvent,
+  normalizeKiwifyEvent,
+  parseProductMap,
+  refreshExpirations,
+  verifyKiwifySignature,
+  type NormalizedBillingEvent,
+} from './billing.ts';
 import { computeContractSha256 } from './hash.ts';
 import type { Store, WorkspaceRow } from './store.ts';
 import {
@@ -16,11 +26,6 @@ import {
   toClientSnapshot,
 } from './workspace.ts';
 
-/** Keep in sync with CREDIT_PACKAGES in src/services/storage.ts */
-export const SERVER_CREDIT_PACKAGES = {
-  avulso: { credits: 10, priceBRL: 79.9, pricePYG: 115000 },
-  profissional: { credits: 30, priceBRL: 179.9, pricePYG: 260000 },
-} as const;
 
 const MAX_SIGNATURE_BYTES = 600 * 1024;
 const MAX_SELFIE_BYTES = 2 * 1024 * 1024;
@@ -142,6 +147,9 @@ export function registerApiRoutes(
     publicLimiter: RequestHandler;
     clientConfig: Record<string, unknown>;
     allowSimulatedPayments: boolean;
+    kiwifyWebhookToken: string;
+    kiwifyProductMap: Record<string, string>;
+    adminToken: string;
   }
 ) {
   const { store, requireAuth, publicLimiter } = deps;
@@ -154,7 +162,15 @@ export function registerApiRoutes(
 
   app.get('/api/workspace', requireAuth, async (req, res) => {
     try {
-      const row = await store.getWorkspace(req.authUser!.id);
+      const user = req.authUser!;
+      // Purchases made before the account existed land here.
+      let row = await applyPendingBillingEvents(store, user.id, user.email);
+      if (row) {
+        const refreshed = refreshExpirations(row, new Date().toISOString());
+        if (refreshed.changed && (await store.saveWorkspace(refreshed.row, row.version))) {
+          row = refreshed.row;
+        }
+      }
       res.json({ snapshot: row ? toClientSnapshot(row) : null, version: row?.version ?? 0 });
     } catch (err) {
       console.error('[workspace:get]', err);
@@ -189,7 +205,12 @@ export function registerApiRoutes(
         }
         const ok = await store.saveWorkspace(merged.row, stored?.version ?? 0);
         if (ok) {
-          res.json({ snapshot: toClientSnapshot(merged.row), version: merged.row.version });
+          let row = merged.row;
+          if (!stored) {
+            // First save of a new account: apply purchases waiting for this e-mail.
+            row = (await applyPendingBillingEvents(store, user.id, user.email)) || row;
+          }
+          res.json({ snapshot: toClientSnapshot(row), version: row.version });
           return;
         }
       }
@@ -202,49 +223,37 @@ export function registerApiRoutes(
 
   /* ---------------- Credits ---------------- */
 
+  /** Test-only purchase (no real payment). Disabled in production by default. */
   app.post('/api/credits/purchase', requireAuth, async (req, res) => {
     if (!deps.allowSimulatedPayments) {
-      sendError(
-        res,
-        501,
-        'Pagamento online ainda não está ativo. Fale com o suporte para comprar créditos.'
-      );
+      sendError(res, 501, 'Use o botão de pagamento (Kiwify) para comprar.');
       return;
     }
-    const { packageId, country, paymentMethod, packageLabel } = req.body || {};
-    const pkg = SERVER_CREDIT_PACKAGES[packageId as keyof typeof SERVER_CREDIT_PACKAGES];
-    if (!pkg) {
+    const { packageId, paymentMethod } = req.body || {};
+    if (!['autonomo', 'empresarial', 'extra'].includes(packageId)) {
       sendError(res, 400, 'Pacote inválido.');
       return;
     }
     const user = req.authUser!;
     try {
       for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
-        const stored =
-          (await store.getWorkspace(user.id)) ||
-          createEmptyRow(user.id, user.email, undefined, new Date().toISOString());
-        const price = country === 'PY' ? pkg.pricePYG : pkg.priceBRL;
-        const tx: CreditTransaction = {
-          id: newId('tx'),
-          companyId: stored.data.company?.id || '',
-          type: 'purchase',
-          amount: pkg.credits,
-          description: `${String(packageLabel || packageId).slice(0, 80)} (+${pkg.credits})`,
-          packageId: packageId as CreditTransaction['packageId'],
-          priceDisplay:
-            country === 'PY'
-              ? `Gs. ${price.toLocaleString('es-PY')}`
-              : `R$ ${price.toFixed(2).replace('.', ',')}`,
+        const stored = await store.getWorkspace(user.id);
+        if (!stored) {
+          sendError(res, 409, 'Termine o cadastro da empresa antes de comprar.');
+          return;
+        }
+        const now = new Date().toISOString();
+        const ev: NormalizedBillingEvent = {
+          key: `sim:${newId('ord')}`,
+          action: 'approved',
+          plan: packageId,
+          credits: 1,
+          orderId: newId('ord'),
+          email: user.email,
+          label: String(packageId),
           paymentMethod: `${String(paymentMethod || '').slice(0, 40)} (simulado)`,
-          createdAt: new Date().toISOString(),
         };
-        const row: WorkspaceRow = {
-          ...stored,
-          credits: stored.credits + pkg.credits,
-          transactions: [tx, ...stored.transactions],
-          updatedAt: tx.createdAt,
-        };
-        row.data = { ...row.data, credits: row.credits, transactions: row.transactions };
+        const { row } = applyBillingEvent(refreshExpirations(stored, now).row, ev, now);
         if (await store.saveWorkspace(row, stored.version)) {
           res.json({ snapshot: toClientSnapshot(row), version: row.version });
           return;
@@ -254,6 +263,79 @@ export function registerApiRoutes(
     } catch (err) {
       console.error('[credits:purchase]', err);
       sendError(res, 500, 'Erro ao registrar a compra.');
+    }
+  });
+
+  /* ---------------- Kiwify webhook ---------------- */
+
+  app.post('/api/webhooks/kiwify', async (req, res) => {
+    if (!deps.kiwifyWebhookToken) {
+      sendError(res, 503, 'Webhook da Kiwify não configurado (KIWIFY_WEBHOOK_TOKEN).');
+      return;
+    }
+    const raw = (req as Request & { rawBody?: Buffer }).rawBody;
+    const signature = String(req.query.signature || '');
+    if (!raw || !verifyKiwifySignature(raw, signature, deps.kiwifyWebhookToken)) {
+      sendError(res, 401, 'Assinatura inválida.');
+      return;
+    }
+    try {
+      const ev = normalizeKiwifyEvent(req.body || {}, deps.kiwifyProductMap);
+      if (!ev) {
+        res.json({ ok: true, result: 'ignored', reason: 'sem e-mail ou pedido' });
+        return;
+      }
+      const needsPlan = ev.action === 'approved' || ev.action === 'renewed';
+      if (ev.action === 'ignored' || (needsPlan && !ev.plan)) {
+        console.warn('[kiwify] evento ignorado', ev.key, ev.label);
+        res.json({ ok: true, result: 'ignored' });
+        return;
+      }
+      const result = await ingestBillingEvent(store, ev);
+      console.log('[kiwify]', ev.key, ev.email, result);
+      res.json({ ok: true, result });
+    } catch (err) {
+      console.error('[kiwify]', err);
+      // 500 → a Kiwify tenta de novo mais tarde.
+      sendError(res, 500, 'Erro ao processar o webhook.');
+    }
+  });
+
+  /* ---------------- Manual grant (pilot / support) ---------------- */
+
+  app.post('/api/admin/grant', async (req, res) => {
+    const token = req.header('x-admin-token') || '';
+    if (!deps.adminToken || token.length < 16 || token !== deps.adminToken) {
+      sendError(res, 401, 'Não autorizado.');
+      return;
+    }
+    const body = req.body || {};
+    const email = String(body.email || '').trim().toLowerCase();
+    const kind = String(body.plan || 'credits');
+    if (!/^[^@\s]+@[^@\s]+$/.test(email)) {
+      sendError(res, 400, 'E-mail inválido.');
+      return;
+    }
+    const orderId = newId('manual');
+    const ev: NormalizedBillingEvent =
+      kind === 'empresarial' || kind === 'autonomo'
+        ? { key: `manual:${orderId}`, action: 'approved', plan: kind, orderId, email, label: `Liberação manual (${kind})` }
+        : {
+            key: `manual:${orderId}`,
+            action: 'approved',
+            plan: 'manual',
+            credits: Math.max(1, Math.min(1000, Number(body.credits) || 0)),
+            days: Math.max(1, Math.min(730, Number(body.days) || 30)),
+            orderId,
+            email,
+            label: String(body.label || 'Créditos de cortesia').slice(0, 80),
+          };
+    try {
+      const result = await ingestBillingEvent(store, ev);
+      res.json({ ok: true, result });
+    } catch (err) {
+      console.error('[admin:grant]', err);
+      sendError(res, 500, 'Erro ao liberar créditos.');
     }
   });
 

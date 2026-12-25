@@ -231,7 +231,7 @@ export interface ContractRecord {
 export interface CreditTransaction {
   id: string;
   companyId: string;
-  type: 'bonus' | 'purchase' | 'usage';
+  type: 'bonus' | 'purchase' | 'usage' | 'expired' | 'refund' | 'rollover';
   amount: number; // positive for add, negative for usage
   description: string;
   packageId?: string;
@@ -240,12 +240,44 @@ export interface CreditTransaction {
   createdAt: string;
 }
 
+export type PlanId = 'autonomo' | 'empresarial' | 'extra';
+
 export interface CreditPackage {
-  id: 'avulso' | 'profissional';
+  id: PlanId;
   credits: number;
   isMonthly: boolean;
   priceBRL: number;
   pricePYG: number;
+  /** Months the credits stay valid (Autônomo/extra). Empresarial renews monthly. */
+  validityMonths: number;
+}
+
+/** A batch of credits with its own expiry date (controlled by the server). */
+export interface CreditLot {
+  id: string;
+  source: 'welcome' | 'autonomo' | 'empresarial' | 'rollover' | 'extra' | 'bonus' | 'manual' | 'legacy';
+  amount: number;
+  remaining: number;
+  grantedAt: string;
+  expiresAt: string | null;
+  /** Kiwify order that created it (used for refunds). */
+  orderId?: string;
+}
+
+export interface BillingPlanState {
+  type: 'empresarial';
+  status: 'active' | 'late' | 'canceled';
+  subscriptionId?: string;
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+}
+
+/** Read-only billing view the server sends to the browser. */
+export interface BillingInfo {
+  lots: CreditLot[];
+  plan: BillingPlanState | null;
+  /** Next batch of credits that will expire (soonest first). */
+  nextExpiring: { amount: number; expiresAt: string } | null;
 }
 
 export interface AppStorageSnapshot {
@@ -259,4 +291,6 @@ export interface AppStorageSnapshot {
   teamMembers?: TeamMember[];
   activeMemberId?: string | null;
   clauseLibrary?: SharedClauseItem[];
+  /** Set by the server: credit lots, plan and expirations. */
+  billing?: BillingInfo;
 }

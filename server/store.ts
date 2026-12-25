@@ -1,7 +1,12 @@
 import fs from 'fs';
 import path from 'path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { AppStorageSnapshot, CreditTransaction } from '../src/types/index.ts';
+import type {
+  AppStorageSnapshot,
+  BillingPlanState,
+  CreditLot,
+  CreditTransaction,
+} from '../src/types/index.ts';
 
 /**
  * Server-side persistence.
@@ -21,6 +26,19 @@ export interface WorkspaceMeta {
   consumedContractIds: string[];
   /** Template ids that already earned the library-sharing bonus. */
   rewardedTemplateIds: string[];
+  /** Credit batches with expiry (source of truth for the balance). */
+  creditLots?: CreditLot[];
+  /** Empresarial subscription state. */
+  plan?: BillingPlanState | null;
+}
+
+/** A payment event (Kiwify webhook or manual grant), kept for idempotency. */
+export interface BillingEventRecord {
+  key: string;
+  email: string;
+  payload: Record<string, unknown>;
+  appliedAt: string | null;
+  createdAt: string;
 }
 
 export interface WorkspaceRow {
@@ -49,6 +67,12 @@ export interface Store {
   saveWorkspace(row: WorkspaceRow, expectedVersion: number): Promise<boolean>;
   findByContractId(contractId: string): Promise<WorkspaceRow | null>;
   findByHashOrCode(query: string): Promise<ContractLookup | null>;
+  findByEmail(email: string): Promise<WorkspaceRow | null>;
+  /** Returns false if an event with this key already exists. */
+  insertBillingEvent(ev: BillingEventRecord): Promise<boolean>;
+  getBillingEvent(key: string): Promise<BillingEventRecord | null>;
+  listPendingBillingEvents(email: string): Promise<BillingEventRecord[]>;
+  markBillingEventApplied(key: string, at: string): Promise<void>;
 }
 
 export function emptyMeta(): WorkspaceMeta {
@@ -172,6 +196,70 @@ class SupabaseStore implements Store {
     const row = await this.getWorkspace(pick.owner_id as string);
     return row ? { row, contractId: pick.contract_id as string } : null;
   }
+
+  async findByEmail(email: string) {
+    const { data, error } = await this.db
+      .from('workspaces')
+      .select('*')
+      .eq('owner_email', email.trim().toLowerCase())
+      .limit(1);
+    if (error) throw error;
+    return data && data[0] ? this.fromDb(data[0]) : null;
+  }
+
+  private evFromDb(r: Record<string, unknown>): BillingEventRecord {
+    return {
+      key: r.event_key as string,
+      email: r.email as string,
+      payload: (r.payload as Record<string, unknown>) || {},
+      appliedAt: (r.applied_at as string) || null,
+      createdAt: r.created_at as string,
+    };
+  }
+
+  async insertBillingEvent(ev: BillingEventRecord) {
+    const { error } = await this.db.from('billing_events').insert({
+      event_key: ev.key,
+      email: ev.email,
+      payload: ev.payload,
+      applied_at: ev.appliedAt,
+      created_at: ev.createdAt,
+    });
+    if (error) {
+      if ((error as { code?: string }).code === '23505') return false;
+      throw error;
+    }
+    return true;
+  }
+
+  async getBillingEvent(key: string) {
+    const { data, error } = await this.db
+      .from('billing_events')
+      .select('*')
+      .eq('event_key', key)
+      .maybeSingle();
+    if (error) throw error;
+    return data ? this.evFromDb(data) : null;
+  }
+
+  async listPendingBillingEvents(email: string) {
+    const { data, error } = await this.db
+      .from('billing_events')
+      .select('*')
+      .eq('email', email.trim().toLowerCase())
+      .is('applied_at', null)
+      .order('created_at', { ascending: true });
+    if (error) throw error;
+    return (data || []).map((r) => this.evFromDb(r));
+  }
+
+  async markBillingEventApplied(key: string, at: string) {
+    const { error } = await this.db
+      .from('billing_events')
+      .update({ applied_at: at })
+      .eq('event_key', key);
+    if (error) throw error;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -181,13 +269,21 @@ class SupabaseStore implements Store {
 class FileStore implements Store {
   readonly kind = 'file' as const;
   private rows: Record<string, WorkspaceRow> = {};
+  private events: Record<string, BillingEventRecord> = {};
   private filePath: string;
 
   constructor(filePath: string) {
     this.filePath = filePath;
     try {
       if (fs.existsSync(filePath)) {
-        this.rows = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        // Old dev files stored only the rows map.
+        if (parsed && parsed.__v === 2) {
+          this.rows = parsed.rows || {};
+          this.events = parsed.events || {};
+        } else {
+          this.rows = parsed || {};
+        }
       }
     } catch (err) {
       console.error('[store] Could not read dev DB, starting empty:', err);
@@ -197,7 +293,10 @@ class FileStore implements Store {
 
   private flush() {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    fs.writeFileSync(this.filePath, JSON.stringify(this.rows));
+    fs.writeFileSync(
+      this.filePath,
+      JSON.stringify({ __v: 2, rows: this.rows, events: this.events })
+    );
   }
 
   private clone(row: WorkspaceRow): WorkspaceRow {
@@ -244,6 +343,39 @@ class FileStore implements Store {
       }
     }
     return fallback;
+  }
+
+  async findByEmail(email: string) {
+    const e = email.trim().toLowerCase();
+    const row = Object.values(this.rows).find((r) => r.ownerEmail === e);
+    return row ? this.clone(row) : null;
+  }
+
+  async insertBillingEvent(ev: BillingEventRecord) {
+    if (this.events[ev.key]) return false;
+    this.events[ev.key] = JSON.parse(JSON.stringify(ev));
+    this.flush();
+    return true;
+  }
+
+  async getBillingEvent(key: string) {
+    const ev = this.events[key];
+    return ev ? JSON.parse(JSON.stringify(ev)) : null;
+  }
+
+  async listPendingBillingEvents(email: string) {
+    const e = email.trim().toLowerCase();
+    return Object.values(this.events)
+      .filter((ev) => ev.email === e && !ev.appliedAt)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((ev) => JSON.parse(JSON.stringify(ev)));
+  }
+
+  async markBillingEventApplied(key: string, at: string) {
+    if (this.events[key]) {
+      this.events[key].appliedAt = at;
+      this.flush();
+    }
   }
 }
 

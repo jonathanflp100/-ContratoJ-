@@ -33,3 +33,18 @@ create index if not exists contract_index_hash_idx  on public.contract_index (do
 alter table public.workspaces     enable row level security;
 alter table public.contract_index enable row level security;
 -- (sem policies de propósito)
+
+-- ------------------------------------------------------------------
+-- v2 (dez/2026): eventos de pagamento (Kiwify / liberação manual).
+-- Se você já rodou a parte de cima antes, rode só este bloco.
+-- ------------------------------------------------------------------
+create table if not exists public.billing_events (
+  event_key  text primary key,            -- order_id:evento (evita crédito em dobro)
+  email      text not null,               -- e-mail da compra (liga à conta)
+  payload    jsonb not null default '{}',
+  applied_at timestamptz,                 -- null = aguardando o cliente criar a conta
+  created_at timestamptz not null default now()
+);
+create index if not exists billing_events_email_idx on public.billing_events (email) where applied_at is null;
+create index if not exists workspaces_owner_email_idx on public.workspaces (owner_email);
+alter table public.billing_events enable row level security;

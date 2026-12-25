@@ -266,6 +266,14 @@ export function AuthScreen({
                 <ShieldCheck className="h-4 w-4 text-emerald-600" />
                 <span>{t.publicVerify.navTitle} (/verificar)</span>
               </button>
+              <a
+                href="/validade"
+                className="block mt-1 text-xs font-medium text-emerald-700 underline underline-offset-2"
+              >
+                {locale === 'es-PY'
+                  ? '¿Por qué los contratos son válidos?'
+                  : 'Por que os contratos são válidos?'}
+              </a>
             </div>
           </div>
         </div>

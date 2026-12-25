@@ -38,20 +38,31 @@ import {
 const STORAGE_KEY = 'contratoja_app_state_v2';
 const LEGACY_STORAGE_KEY = 'contratoja_app_state_v1';
 
+/** Keep in sync with PLAN_RULES in server/credits.ts (the server decides). */
 export const CREDIT_PACKAGES: CreditPackage[] = [
   {
-    id: 'avulso',
+    id: 'autonomo',
     credits: 10,
     isMonthly: false,
     priceBRL: 79.9,
-    pricePYG: 115000,
+    pricePYG: 0,
+    validityMonths: 12,
   },
   {
-    id: 'profissional',
-    credits: 30,
+    id: 'empresarial',
+    credits: 50,
     isMonthly: true,
-    priceBRL: 179.9,
-    pricePYG: 260000,
+    priceBRL: 247.9,
+    pricePYG: 0,
+    validityMonths: 1,
+  },
+  {
+    id: 'extra',
+    credits: 1,
+    isMonthly: false,
+    priceBRL: 6,
+    pricePYG: 0,
+    validityMonths: 12,
   },
 ];
 

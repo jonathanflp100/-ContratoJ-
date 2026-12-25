@@ -26,6 +26,8 @@ interface DashboardScreenProps {
   t: TranslationDictionary;
   locale: Locale;
   credits: number;
+  /** Next batch of credits to expire (from the server). */
+  nextExpiring?: { amount: number; expiresAt: string } | null;
   contracts: ContractRecord[];
   activeMember?: TeamMember | null;
   expiringSoonCount?: number;
@@ -43,6 +45,7 @@ export function DashboardScreen({
   t,
   locale,
   credits,
+  nextExpiring,
   contracts,
   activeMember,
   expiringSoonCount = 0,
@@ -232,6 +235,14 @@ export function DashboardScreen({
               <span>{t.dashboard.buyMoreCredits}</span>
             </button>
           </div>
+
+          {nextExpiring && nextExpiring.amount > 0 && (
+            <p className="text-xs font-medium text-amber-200 -mt-2">
+              {locale === 'es-PY'
+                ? `${nextExpiring.amount} crédito(s) vencen el ${new Date(nextExpiring.expiresAt).toLocaleDateString('es-PY')}`
+                : `${nextExpiring.amount} crédito(s) vencem em ${new Date(nextExpiring.expiresAt).toLocaleDateString('pt-BR')}`}
+            </p>
+          )}
 
           <p className="text-xs text-slate-300 pt-3 border-t border-white/10">
             {t.dashboard.creditsRule}

@@ -10,6 +10,7 @@ import { NewContractScreen } from './components/NewContractScreen';
 import { OnboardingScreen } from './components/OnboardingScreen';
 import { PublicSignScreen } from './components/PublicSignScreen';
 import { PublicVerifyScreen } from './components/PublicVerifyScreen';
+import { ValidityScreen } from './components/ValidityScreen';
 import { ReportsScreen } from './components/ReportsScreen';
 import { SendForSignatureModal } from './components/SendForSignatureModal';
 import { SettingsScreen } from './components/SettingsScreen';
@@ -19,6 +20,7 @@ import { VaultScreen } from './components/VaultScreen';
 import { translations } from './i18n/translations';
 import {
   creditsApi,
+  getBackendConfig,
   getCurrentAuthUser,
   signInWithPassword,
   signOutBackend,
@@ -47,7 +49,7 @@ function readCurrentRoute(): string {
 
 function isPublicPath(route: string): boolean {
   const path = route.split('?')[0];
-  return path.startsWith('/assinar/') || path.startsWith('/verificar');
+  return path.startsWith('/assinar/') || path.startsWith('/verificar') || path === '/validade';
 }
 
 function nameFromEmail(email: string): string {
@@ -245,6 +247,10 @@ export default function App() {
       };
     }
 
+    if (cleanPath === '/validade' || cleanPath === '/validez') {
+      return { type: 'validity' as const };
+    }
+
     return null;
   }, [currentRoute]);
 
@@ -300,6 +306,20 @@ export default function App() {
         onLocaleChange={handleLocaleChange}
         onNavigatePath={navigateToPath}
         onSnapshotUpdated={() => setSnapshot(storageService.getSnapshot())}
+      />
+    );
+  }
+
+  if (parsedPublicRoute?.type === 'validity') {
+    return (
+      <ValidityScreen
+        locale={locale}
+        onLocaleChange={handleLocaleChange}
+        onBack={() => {
+          if (window.history.length > 1) window.history.back();
+          else navigateToPath('/');
+        }}
+        onVerify={() => navigateToPath('/verificar')}
       />
     );
   }
@@ -484,6 +504,7 @@ export default function App() {
           t={t}
           locale={locale}
           credits={snapshot.credits}
+          nextExpiring={snapshot.billing?.nextExpiring ?? null}
           contracts={visibleContracts}
           activeMember={activeMember}
           expiringSoonCount={expiringSoonCount}
@@ -649,6 +670,14 @@ export default function App() {
           defaultCountry={snapshot.company.country}
           credits={snapshot.credits}
           transactions={snapshot.transactions}
+          billing={snapshot.billing}
+          userEmail={snapshot.user.email}
+          checkout={
+            storageSync.mode === 'remote' ? getBackendConfig()?.checkout ?? null : null
+          }
+          simulatedPayments={
+            storageSync.mode !== 'remote' || Boolean(getBackendConfig()?.simulatedPayments)
+          }
           onPurchase={async (pkg, country, paymentMethod, packageLabel) => {
             if (storageSync.mode !== 'remote') {
               setSnapshot(
