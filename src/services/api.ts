@@ -21,6 +21,7 @@ export interface BackendClientConfig {
   supabaseUrl: string;
   supabaseAnonKey: string;
   simulatedPayments: boolean;
+  checkout?: { autonomo: string; empresarial: string; extra: string };
 }
 
 export interface AuthUserInfo {

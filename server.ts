@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import { registerApiRoutes } from './server/api.ts';
+import { parseProductMap } from './server/billing.ts';
 import { createAuthMiddleware, createRateLimiter } from './server/auth.ts';
 import {
   createAdminClient,
@@ -40,7 +41,15 @@ async function startServer() {
   // Behind Cloud Run / Vercel / Nginx: trust the first proxy hop for req.ip.
   app.set('trust proxy', 1);
 
-  app.use(express.json({ limit: '25mb' }));
+  app.use(
+    express.json({
+      limit: '25mb',
+      // Raw bytes are needed to check the Kiwify webhook signature.
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    })
+  );
 
   const backend = readBackendConfig();
   const supabaseOn = isSupabaseConfigured(backend);
@@ -83,7 +92,15 @@ async function startServer() {
     requireAuth,
     publicLimiter,
     allowSimulatedPayments,
+    kiwifyWebhookToken: process.env.KIWIFY_WEBHOOK_TOKEN || '',
+    kiwifyProductMap: parseProductMap(process.env.KIWIFY_PRODUCT_MAP),
+    adminToken: process.env.ADMIN_TOKEN || '',
     clientConfig: {
+      checkout: {
+        autonomo: process.env.KIWIFY_CHECKOUT_AUTONOMO || '',
+        empresarial: process.env.KIWIFY_CHECKOUT_EMPRESARIAL || '',
+        extra: process.env.KIWIFY_CHECKOUT_EXTRA || '',
+      },
       authMode: supabaseOn ? 'supabase' : allowDevAuth ? 'dev' : 'disabled',
       supabaseUrl: supabaseOn ? backend.supabaseUrl : '',
       supabaseAnonKey: supabaseOn ? backend.supabaseAnonKey : '',

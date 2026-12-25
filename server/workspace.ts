@@ -6,10 +6,20 @@ import type {
   ContractTimelineEvent,
   CreditTransaction,
 } from '../src/types/index.ts';
+import { lotsOf, refreshExpirations, setLots } from './billing.ts';
+import {
+  PLAN_RULES,
+  addDays,
+  addMonths,
+  availableCredits,
+  buildBillingInfo,
+  consumeCredits,
+  grantLot,
+} from './credits.ts';
 import { computeContractSha256 } from './hash.ts';
 import { emptyMeta, type WorkspaceRow } from './store.ts';
 
-export const WELCOME_CREDITS = 2;
+export const WELCOME_CREDITS = PLAN_RULES.welcome.credits;
 export const LIBRARY_SHARE_BONUS = 2;
 /** Max number of templates that can earn the sharing bonus (anti-abuse). */
 export const MAX_LIBRARY_REWARDS = 5;
@@ -53,7 +63,20 @@ export function createEmptyRow(
     },
     credits: WELCOME_CREDITS,
     transactions: [welcome],
-    meta: emptyMeta(),
+    meta: {
+      ...emptyMeta(),
+      creditLots: [
+        {
+          id: 'lot_welcome',
+          source: 'welcome',
+          amount: WELCOME_CREDITS,
+          remaining: WELCOME_CREDITS,
+          grantedAt: now,
+          expiresAt: addDays(now, PLAN_RULES.welcome.validityDays),
+        },
+      ],
+      plan: null,
+    },
     version: 0,
     updatedAt: now,
   };
@@ -158,8 +181,10 @@ export function mergeIncomingWorkspace(params: {
   now: string;
 }): MergeResult {
   const { incoming, ownerId, ownerEmail, now } = params;
-  const base =
-    params.stored || createEmptyRow(ownerId, ownerEmail, incoming.locale, now);
+  const base = refreshExpirations(
+    params.stored || createEmptyRow(ownerId, ownerEmail, incoming.locale, now),
+    now
+  ).row;
 
   const storedById = new Map((base.data.contracts || []).map((c) => [c.id, c]));
   const contracts = (Array.isArray(incoming.contracts) ? incoming.contracts : []).map((c) =>
@@ -167,6 +192,7 @@ export function mergeIncomingWorkspace(params: {
   );
 
   const meta = {
+    ...base.meta,
     consumedContractIds: [...base.meta.consumedContractIds],
     rewardedTemplateIds: [...base.meta.rewardedTemplateIds],
   };
@@ -174,12 +200,14 @@ export function mergeIncomingWorkspace(params: {
   const companyId = incoming.company?.id || base.data.company?.id || '';
   const pt = isPt(incoming);
 
-  let credits = base.credits;
+  let lots = lotsOf(base);
+  const available = availableCredits(lots, now);
+  let toConsume = 0;
   const newTx: CreditTransaction[] = [];
 
   for (const c of contracts) {
     if (!c.creditConsumed || consumed.has(c.id)) continue;
-    credits -= 1;
+    toConsume += 1;
     consumed.add(c.id);
     meta.consumedContractIds.push(c.id);
     newTx.push({
@@ -196,7 +224,12 @@ export function mergeIncomingWorkspace(params: {
   for (const tpl of templates) {
     if (!tpl.sharedToLibrary || meta.rewardedTemplateIds.includes(tpl.id)) continue;
     if (meta.rewardedTemplateIds.length >= MAX_LIBRARY_REWARDS) break;
-    credits += LIBRARY_SHARE_BONUS;
+    lots = grantLot(lots, {
+      source: 'bonus',
+      amount: LIBRARY_SHARE_BONUS,
+      grantedAt: now,
+      expiresAt: addMonths(now, PLAN_RULES.bonus.validityMonths),
+    });
     meta.rewardedTemplateIds.push(tpl.id);
     newTx.push({
       id: newId('tx'),
@@ -210,42 +243,54 @@ export function mergeIncomingWorkspace(params: {
     });
   }
 
-  if (credits < 0) {
+  const afterUse = consumeCredits(lots, toConsume, now);
+  if (!afterUse) {
     return {
       ok: false,
       reason: 'insufficient_credits',
-      needed: base.credits - credits,
-      available: base.credits,
+      needed: toConsume,
+      available,
     };
   }
+  lots = afterUse;
 
   const transactions = [...newTx, ...base.transactions].sort((a, b) =>
     b.createdAt.localeCompare(a.createdAt)
   );
 
+  // Browser-sent billing data is never trusted.
+  const { billing: _ignored, ...incomingData } = incoming;
   const data: AppStorageSnapshot = {
-    ...incoming,
+    ...incomingData,
     contracts,
     templates,
-    credits,
+    credits: 0,
     transactions,
   };
 
-  return {
-    ok: true,
-    row: {
+  const row = setLots(
+    {
       ...base,
       ownerEmail: ownerEmail || base.ownerEmail,
       data,
-      credits,
       transactions,
       meta,
       updatedAt: now,
     },
-  };
+    lots,
+    now,
+    base.meta.plan ?? null
+  );
+  return { ok: true, row };
 }
 
 /** Snapshot returned to the owner: always carries server credits/ledger. */
 export function toClientSnapshot(row: WorkspaceRow): AppStorageSnapshot {
-  return { ...row.data, credits: row.credits, transactions: row.transactions };
+  const now = new Date().toISOString();
+  return {
+    ...row.data,
+    credits: row.credits,
+    transactions: row.transactions,
+    billing: buildBillingInfo(lotsOf(row), row.meta.plan ?? null, now),
+  };
 }

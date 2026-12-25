@@ -38,20 +38,31 @@ import {
 const STORAGE_KEY = 'contratoja_app_state_v2';
 const LEGACY_STORAGE_KEY = 'contratoja_app_state_v1';
 
+/** Keep in sync with PLAN_RULES in server/credits.ts (the server decides). */
 export const CREDIT_PACKAGES: CreditPackage[] = [
   {
-    id: 'avulso',
+    id: 'autonomo',
     credits: 10,
     isMonthly: false,
-    priceBRL: 79.9,
-    pricePYG: 115000,
+    priceBRL: 97,
+    pricePYG: 0,
+    validityMonths: 12,
   },
   {
-    id: 'profissional',
-    credits: 30,
+    id: 'empresarial',
+    credits: 50,
     isMonthly: true,
-    priceBRL: 179.9,
-    pricePYG: 260000,
+    priceBRL: 247.9,
+    pricePYG: 0,
+    validityMonths: 1,
+  },
+  {
+    id: 'extra',
+    credits: 1,
+    isMonthly: false,
+    priceBRL: 6,
+    pricePYG: 0,
+    validityMonths: 12,
   },
 ];
 
@@ -1606,9 +1617,9 @@ export const storageService = {
         companyId,
         type: 'purchase',
         amount: 10,
-        description: isPY ? 'Paquete Suelto (10 contratos)' : 'Pacote Avulso (10 contratos)',
-        packageId: 'avulso',
-        priceDisplay: isPY ? 'Gs. 115.000' : 'R$ 79,90',
+        description: isPY ? 'Plan Autónomo (10 contratos)' : 'Plano Autônomo (10 contratos)',
+        packageId: 'autonomo',
+        priceDisplay: isPY ? 'Gs. 115.000' : 'R$ 97,00',
         paymentMethod: isPY ? 'Transferencia PY' : 'PIX',
         createdAt: new Date(now - 86400000 * 36).toISOString(),
       },

@@ -26,6 +26,10 @@ interface DashboardScreenProps {
   t: TranslationDictionary;
   locale: Locale;
   credits: number;
+  /** Next batch of credits to expire (from the server). */
+  nextExpiring?: { amount: number; expiresAt: string } | null;
+  /** True when the company has an active Empresarial plan. */
+  hasEmpresarial?: boolean;
   contracts: ContractRecord[];
   activeMember?: TeamMember | null;
   expiringSoonCount?: number;
@@ -43,6 +47,8 @@ export function DashboardScreen({
   t,
   locale,
   credits,
+  nextExpiring,
+  hasEmpresarial = false,
   contracts,
   activeMember,
   expiringSoonCount = 0,
@@ -232,6 +238,26 @@ export function DashboardScreen({
               <span>{t.dashboard.buyMoreCredits}</span>
             </button>
           </div>
+
+          {nextExpiring && nextExpiring.amount > 0 && (
+            <p className="text-xs font-medium text-amber-200 -mt-2">
+              {locale === 'es-PY'
+                ? `${nextExpiring.amount} crédito(s) vencen el ${new Date(nextExpiring.expiresAt).toLocaleDateString('es-PY')}`
+                : `${nextExpiring.amount} crédito(s) vencem em ${new Date(nextExpiring.expiresAt).toLocaleDateString('pt-BR')}`}
+            </p>
+          )}
+
+          {!hasEmpresarial && credits <= 3 && (
+            <button
+              type="button"
+              onClick={onGoToCredits}
+              className="w-full text-left rounded-xl bg-emerald-500/15 border border-emerald-400/30 px-3.5 py-2.5 text-xs text-emerald-100 cursor-pointer hover:bg-emerald-500/25"
+            >
+              {locale === 'es-PY'
+                ? 'Tus créditos se están terminando. En el Empresarial cada contrato sale R$ 4,96 (la mitad) → ver plan'
+                : 'Seus créditos estão acabando. No Empresarial cada contrato sai a R$ 4,96 (metade do preço) → ver plano'}
+            </button>
+          )}
 
           <p className="text-xs text-slate-300 pt-3 border-t border-white/10">
             {t.dashboard.creditsRule}

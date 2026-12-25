@@ -531,6 +531,16 @@ export function PublicVerifyScreen({
               </div>
             </section>
           )}
+        <p className="text-center pt-2">
+          <a
+            href="/validade"
+            className="text-xs font-medium text-emerald-700 underline underline-offset-2"
+          >
+            {locale === 'es-PY'
+              ? '¿Por qué los contratos firmados electrónicamente son válidos?'
+              : 'Por que os contratos assinados eletronicamente são válidos?'}
+          </a>
+        </p>
       </main>
     </div>
   );

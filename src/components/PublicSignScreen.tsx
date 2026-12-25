@@ -776,6 +776,16 @@ export function PublicSignScreen({
                     {t.publicSign.consentCheckbox}
                   </span>
                 </label>
+                <a
+                  href="/validade"
+                  target="_blank"
+                  rel="noopener"
+                  className="block text-xs font-medium text-emerald-700 underline underline-offset-2"
+                >
+                  {locale === 'es-PY'
+                    ? '¿Por qué esta firma electrónica es válida?'
+                    : 'Por que esta assinatura eletrônica é válida?'}
+                </a>
 
                 {formError && (
                   <div
